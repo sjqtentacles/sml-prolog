@@ -254,6 +254,74 @@ struct
                   List.map solutionToString
                     (take 2 (solve memberDb
                        [ c ("member", [Var "X", fromList [n 1, n 2, n 3]]) ])))
+
+      (* take must not search beyond the last solution it returns: the search
+         for the next one may be infinite. `boom` stands for such a search. *)
+      fun boom () = raise Fail "forced"
+      fun takes (k, str) = SOME (take k str) handle Fail _ => NONE
+      val () = checkBool "take 1 does not force the second solution"
+                 (true, takes (1, Cons (1, boom)) = SOME [1])
+      val () = checkBool "take 2 does not force the third solution"
+                 (true, takes (2, Cons (1, fn () => Cons (2, boom))) = SOME [1, 2])
+      val () = checkBool "take 0 and take ~1 force nothing"
+                 (true, takes (0, Cons (1, boom)) = SOME []
+                        andalso takes (~1, Cons (1, boom)) = SOME [])
+      val () = checkBool "take past the end stops at the end"
+                 (true, takes (5, Cons (1, fn () => Nil)) = SOME [1])
+
+      (* =============================================================== *)
+      (* A variable body goal G is call(G), and call/1 is opaque to cut
+         (ISO/IEC 13211-1, 7.6.2 and 7.8.3).
+           a(1). a(2).
+           t(X)   :- a(X), G = !, G.
+           u(X,Z) :- a(X), Y = !, G = (a(Z), Y), G.
+           w(X)   :- a(X), G = true, G, !.                                 *)
+      val callDb = db
+        ( facts ("a", [1, 2])
+        @ [ rule (c ("t", [Var "X"]),
+                  [ c ("a", [Var "X"]), c ("=", [Var "G", cut]), Var "G" ]),
+            rule (c ("u", [Var "X", Var "Z"]),
+                  [ c ("a", [Var "X"]), c ("=", [Var "Y", cut]),
+                    c ("=", [Var "G", c (",", [c ("a", [Var "Z"]), Var "Y"])]),
+                    Var "G" ]),
+            rule (c ("w", [Var "X"]),
+                  [ c ("a", [Var "X"]), c ("=", [Var "G", at "true"]), Var "G", cut ]) ] )
+      val () = section "variable goals are opaque to cut"
+      val () = checkStringList "t(X): cut called through a variable is local"
+                 (["X=1", "X=2"], solStrs callDb [ c ("t", [Var "X"]) ])
+      val () = checkStringList "u(X,Z): the called body's cut prunes only that body"
+                 (["X=1, Z=1", "X=2, Z=1"], solStrs callDb [ c ("u", [Var "X", Var "Z"]) ])
+      val () = checkStringList "w(X): a real cut after a variable goal still cuts"
+                 (["X=1"], solStrs callDb [ c ("w", [Var "X"]) ])
+      val () = checkStringList "a variable goal still backtracks"
+                 (["G=a(1), X=1", "G=a(2), X=2"],
+                  solStrs callDb [ c ("=", [Var "G", c ("a", [Var "X"])]), Var "G" ])
+      val () = checkBool "an unbound variable goal has no solutions"
+                 (true, solutions callDb [ Var "G" ] = [])
+
+      (* =============================================================== *)
+      val () = section "query variables are never captured"
+      val pDb = db [ fact (c ("p", [Var "X", at "a"])) ]
+      val () = checkStringList "p(1, X@1) binds X@1"
+                 (["X@1=a"], solStrs pDb [ c ("p", [n 1, Var "X@1"]) ])
+      val () = checkStringList "p(1, X@@1) and X@1 in one query"
+                 (["X@@1=a, X@1=a"],
+                  solStrs pDb [ c ("p", [n 1, Var "X@@1"]), c ("p", [n 2, Var "X@1"]) ])
+      val () = checkStringList "residual names skip the query's own _G0"
+                 (["A=g(_G1,_G2), B=_G1, _G0=_G2"],
+                  solStrs emptyDb [ c ("=", [Var "A", c ("g", [Var "B", Var "_G0"])]) ])
+
+      (* =============================================================== *)
+      val () = section "most negative int"
+      val () = checkString "-2147483648 prints"
+                 ("-2147483648", termToString (n (~2147483647 - 1)))
+      val () = checkBool "Int.minInt prints"
+                 (true,
+                  case Int.minInt of
+                    NONE => true
+                  | SOME m =>
+                      termToString (n m) = "-" ^ String.extract (Int.toString m, 1, NONE)
+                      handle Overflow => false)
     in
       Harness.run ()
     end

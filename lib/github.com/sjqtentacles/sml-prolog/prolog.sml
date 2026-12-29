@@ -124,14 +124,40 @@ struct
   (* ---------------------------------------------------------------- *)
   (* variable renaming (fresh clause instances)                       *)
   (* ---------------------------------------------------------------- *)
-  fun renameTerm gen t =
+  fun renameTerm (sep, gen) t =
     case t of
-      Var x => Var (x ^ "@" ^ Int.toString gen)
-    | Compound (f, args) => Compound (f, List.map (renameTerm gen) args)
+      Var x => Var (x ^ sep ^ Int.toString gen)
+    | Compound (f, args) => Compound (f, List.map (renameTerm (sep, gen)) args)
     | other => other
 
-  fun renameClause gen (h, b) =
-    (renameTerm gen h, List.map (renameTerm gen) b)
+  fun renameClause tag (h, b) =
+    (renameTerm tag h, List.map (renameTerm tag) b)
+
+  (* A separator that occurs in no variable name of the query ("@" unless
+     the query itself uses it), so that a renamed clause variable can never
+     be spelled like one of the query's own variables. *)
+  fun separatorFor goals =
+    let
+      fun mentions sep t =
+        case t of
+          Var x => String.isSubstring sep x
+        | Compound (_, args) => List.exists (mentions sep) args
+        | _ => false
+      fun pick sep = if List.exists (mentions sep) goals then pick (sep ^ "@") else sep
+    in
+      pick "@"
+    end
+
+  (* The body a variable goal stands for: bindings are followed through `,`
+     and `;`, so that control constructs reached through inner variables are
+     already in place when the body is called. *)
+  fun calledBody s t =
+    case walk (t, s) of
+      t' as Compound (f, [a, b]) =>
+        if f = "," orelse f = ";"
+        then Compound (f, [calledBody s a, calledBody s b])
+        else t'
+    | t' => t'
 
   (* ---------------------------------------------------------------- *)
   (* SLD resolution (CPS with a cut barrier)                          *)
@@ -148,7 +174,8 @@ struct
   fun prove (clauses : db) (goals : term list) : subst stream =
     let
       val counter = ref 0
-      fun fresh () = (counter := !counter + 1; !counter)
+      val sep = separatorFor goals
+      fun fresh () = (counter := !counter + 1; (sep, !counter))
 
       (* solve a conjunction of goals *)
       fun solveSeq [] s cutfc sc fc = sc s fc
@@ -156,8 +183,17 @@ struct
             solveGoal g gs s cutfc sc fc
 
       (* solve goal g, then the remaining conjunction gs *)
-      and solveGoal g gs s cutfc sc fc =
-        case walk (g, s) of
+      and solveGoal (g as Var _) gs s cutfc sc fc =
+            (* a variable goal G is call(G), which is opaque to cut: run its
+               binding with `fc` as its own cut barrier. *)
+            (case calledBody s g of
+               Var _ => fc ()
+             | body =>
+                 solveGoal body [] s fc
+                   (fn s' => fn fc' => solveSeq gs s' cutfc sc fc')
+                   fc)
+        | solveGoal g gs s cutfc sc fc =
+        case g of
           Atom "!" =>
             (* cut: continue with gs, but backtracking past the cut jumps to
                the clause's cut barrier, discarding left choice points and
@@ -232,12 +268,19 @@ struct
   fun queryVars goals = List.foldl (fn (g, ac) => varsOf (g, ac)) [] goals
 
   (* rename residual variables of a solution to canonical _G0, _G1, ... in
-     order of first appearance, so output is counter-independent. *)
+     order of first appearance, so output is counter-independent. Names that
+     the query itself uses are skipped. *)
   fun canonicalize bindings =
     let
       val vs = List.foldl (fn ((_, t), ac) => varsOf (t, ac)) [] bindings
-      val renaming =
-        List.tabulate (List.length vs, fn i => (List.nth (vs, i), "_G" ^ Int.toString i))
+      fun name _ [] = []
+        | name i (v :: rest) =
+            let val g = "_G" ^ Int.toString i
+            in
+              if List.exists (fn (q, _) => q = g) bindings then name (i + 1) (v :: rest)
+              else (v, g) :: name (i + 1) rest
+            end
+      val renaming = name 0 vs
       fun rn t =
         case t of
           Var x => (case List.find (fn (y, _) => y = x) renaming of
@@ -263,14 +306,20 @@ struct
 
   fun solutions d goals = streamToList (solve d goals)
 
-  fun take 0 _ = []
-    | take _ Nil = []
-    | take k (Cons (x, kf)) = x :: take (k - 1) (kf ())
+  (* never forces the stream beyond the k-th element *)
+  fun take k str =
+    if k <= 0 then []
+    else
+      case str of
+        Nil => []
+      | Cons (x, kf) => if k = 1 then [x] else x :: take (k - 1) (kf ())
 
   (* ---------------------------------------------------------------- *)
   (* pretty printing                                                  *)
   (* ---------------------------------------------------------------- *)
-  fun intStr n = if n < 0 then "-" ^ Int.toString (~n) else Int.toString n
+  (* no negation: ~n overflows on the most negative int *)
+  fun intStr n =
+    String.map (fn #"~" => #"-" | ch => ch) (Int.toString n)
 
   fun termToString t =
     case t of
