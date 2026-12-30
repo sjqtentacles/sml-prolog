@@ -25,7 +25,8 @@ unifier, so the engine never builds a cyclic term.
   the remaining clauses of the current predicate and the body's left-hand
   choice points, but is opaque to the caller. `,`/2 and `;`/2 goal terms are
   supported with the standard cut transparency; `=`/2, `true`, and `fail` are
-  builtins.
+  builtins. A variable goal is called, so a cut inside its binding is local
+  to that call.
 
 ## API
 
@@ -165,14 +166,14 @@ examples/
   demo.sml       append / member / family-tree walkthrough
 test/
   harness.sml    shared assertion harness
-  test.sml       unification + resolution + cut vectors (36 checks)
+  test.sml       unification + resolution + cut vectors (50 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-36 deterministic checks whose expected solution sets are derived by hand from
+50 deterministic checks whose expected solution sets are derived by hand from
 the standard depth-first, left-to-right operational semantics of Prolog and
 transcribed from classic textbook programs:
 
@@ -191,6 +192,8 @@ transcribed from classic textbook programs:
   the cut vs. the full 9 without it; plus a wrapper predicate confirming the
   inner cut does **not** prune the caller's choice points, and a cut inside a
   `;`/2 disjunction confirming clause-local transparency.
+- **Variable goals** are opaque to cut; `take n` never searches past its n-th
+  solution; query variables spelled like internal names are not captured.
 
 Run `make all-tests` to verify identical output under both compilers.
 

@@ -63,7 +63,11 @@ sig
   (* ---- SLD resolution (depth-first, left-to-right, occurs-checked) ----
      A query is a conjunction of goals (a `term list`). Cut prunes back to
      the clause activation it is syntactically in; `,`/2 and `;`/2 goal
-     terms are supported with the standard cut-transparency. *)
+     terms are supported with the standard cut-transparency. A goal that is
+     a variable is called: a cut in the term it is bound to is local to that
+     term. Residual variables of a solution are reported as `_G0, _G1, ...`,
+     skipping names the query uses. `take n` searches for at most n
+     solutions (none if n <= 0). *)
   val prove        : db -> term list -> subst stream
   val solve        : db -> term list -> solution stream
   val solutions    : db -> term list -> solution list  (* force all (finite) *)
